@@ -88,6 +88,80 @@ for patch_file in "${patch_files[@]}"; do
         exit 1
     fi
 
+    if [[ "$(basename "${patch_file}")" == "0003-update-vulnerable-webutilities.patch" ]]; then
+        project_file="${patch_target}/src/Runner.Worker/Runner.Worker.csproj"
+        if [[ ! -f "${project_file}" ]]; then
+            echo "Runner.Worker project not found: ${project_file}" >&2
+            exit 1
+        fi
+
+        dependency_state=$(python3 - "${project_file}" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+project = Path(sys.argv[1])
+text = project.read_text()
+pattern = re.compile(
+    r'<PackageReference\b(?=[^>]*\b(?:Include|Update)\s*=\s*["\']Microsoft\.AspNetCore\.WebUtilities["\'])[^>]*>',
+    re.DOTALL,
+)
+matches = list(pattern.finditer(text))
+if len(matches) > 1:
+    raise SystemExit(
+        "Runner.Worker.csproj already contains multiple Microsoft.AspNetCore.WebUtilities references."
+    )
+if not matches:
+    print("missing")
+    raise SystemExit(0)
+
+match = matches[0]
+tag = match.group(0)
+version_match = re.search(r'\bVersion\s*=\s*(["\'])([^"\']+)\1', tag)
+desired = (8, 0, 34)
+current = None
+if version_match:
+    numeric = re.match(r'^(\d+(?:\.\d+){1,3})', version_match.group(2))
+    if numeric:
+        current = tuple(int(part) for part in numeric.group(1).split('.'))
+        current += (0,) * (4 - len(current))
+
+if current is not None and current >= desired + (0,):
+    print("satisfied")
+    raise SystemExit(0)
+
+if version_match:
+    replacement = f'Version={version_match.group(1)}8.0.34{version_match.group(1)}'
+    updated_tag = tag[:version_match.start()] + replacement + tag[version_match.end():]
+else:
+    updated_tag = tag[:-1] + ' Version="8.0.34">'
+
+project.write_text(text[:match.start()] + updated_tag + text[match.end():])
+print("updated")
+PY
+)
+        case "${dependency_state}" in
+            satisfied)
+                echo "Skipping $(basename "${patch_file}"): WebUtilities is already pinned to 8.0.34 or newer."
+                continue
+                ;;
+            updated)
+                echo "Updated existing WebUtilities reference to 8.0.34."
+                if [[ ${dry_run} -eq 0 && ${commit_patches} -eq 1 ]]; then
+                    git -C "${RUNNER_DIR}" add -A
+                    git -C "${RUNNER_DIR}" commit -m "Apply $(basename "${patch_file}" .patch)"
+                fi
+                continue
+                ;;
+            missing)
+                ;;
+            *)
+                echo "Unexpected WebUtilities patch state: ${dependency_state}" >&2
+                exit 1
+                ;;
+        esac
+    fi
+
     echo "Applying $(basename "${patch_file}")"
     if [[ ${dry_run} -eq 1 ]]; then
         patch --batch --forward --fuzz=3 -d "${patch_target}" -p1 < "${patch_file}"
