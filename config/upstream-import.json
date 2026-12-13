@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/actions/runner.git",
+  "branch": "releases/m339",
+  "ref": "releases/m339",
+  "commit": "13844c3ec5197013b6e4d18e8931a5abaf4d6c37"
+}
