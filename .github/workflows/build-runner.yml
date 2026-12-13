@@ -59,12 +59,27 @@ jobs:
         run: |
           test -f src/ActionsRunner.sln
 
+      - name: Check target runtime support
+        id: runtime
+        shell: bash
+        env:
+          TARGET_RUNTIME: ${{ matrix.runtime }}
+        run: |
+          if [[ "${TARGET_RUNTIME}" == "linux-arm" ]] && grep -Fq 'Linux ARM32 runners are no longer supported.' src/dev.sh; then
+            echo "Upstream source does not support ${TARGET_RUNTIME}; skipping this runtime."
+            echo 'supported=false' >> "${GITHUB_OUTPUT}"
+          else
+            echo 'supported=true' >> "${GITHUB_OUTPUT}"
+          fi
+
       - name: Build and package runner
+        if: steps.runtime.outputs.supported == 'true'
         shell: bash
         run: |
           scripts/build-runner.sh --source-dir "$PWD" --runtime "${{ matrix.runtime }}" --configuration Release --package
 
       - name: Upload package artifacts
+        if: steps.runtime.outputs.supported == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: runner-packages-${{ matrix.runtime }}
